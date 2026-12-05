@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    name: format and type-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Crystal
+        uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.22.3
+
+      - name: Format
+        run: crystal tool format --check src spec
+
+      - name: Type-check
+        run: crystal build --no-codegen src/cedarling.cr
+
+  spec:
+    name: specs against built cedarling
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.95.0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libgc-dev libpcre2-dev
+
+      - name: Install Crystal
+        uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.22.3
+
+      - name: Check out cedarling
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse \
+            https://github.com/JanssenProject/jans.git "$RUNNER_TEMP/jans"
+          git -C "$RUNNER_TEMP/jans" sparse-checkout set jans-cedarling
+
+      - name: Build cedarling_uniffi
+        run: |
+          # Upstream pins uniffi 0.32; the bindings target 0.33.
+          sed -i \
+            -e 's/uniffi = "0.32.1"/uniffi = "0.33.0"/' \
+            -e 's/uniffi_macros = "0.32.1"/uniffi_macros = "0.33.0"/' \
+            "$RUNNER_TEMP/jans/jans-cedarling/Cargo.toml"
+          cargo build \
+            --manifest-path "$RUNNER_TEMP/jans/jans-cedarling/Cargo.toml" \
+            -p cedarling_uniffi --release
+
+      - name: Run specs
+        env:
+          CEDARLING_LIB_DIR: ${{ runner.temp }}/jans/jans-cedarling/target/release
+        run: scripts/spec.sh

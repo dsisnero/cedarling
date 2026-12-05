@@ -1,0 +1,15 @@
+name: cedarling
+version: 0.1.0
+
+description: |
+  Crystal bindings for the Cedarling policy decision point, generated with
+  uniffi-bindgen-crystal from Cedarling's UniFFI interface.
+
+authors:
+  - Dominic Sisneros <dsisnero@gmail.com>
+
+crystal: '>= 1.22.3'
+
+license: MIT
+
+repository: https://github.com/dsisnero/cedarling
