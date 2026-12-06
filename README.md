@@ -130,6 +130,21 @@ Other entry points:
 The complete API is in `src/bindings/cedarling_uniffi.cr`; `CedarlingUniffi`
 holds every generated type, and `Cedarling` aliases the common ones.
 
+### Fibers
+
+Cedarling's policy engine guards evaluation with
+`stacker::remaining_stack()`. That call misreads Crystal fiber stacks, so any
+Cedarling call made from a `spawn`ed fiber fails with `recursion limit
+reached` / `AuthorizationFailed`. Calls from the main fiber and from `Thread`s
+work. Fiber-based servers (Kemal, Lucky, ...) should use the helper, which
+runs the block on a dedicated thread:
+
+```crystal
+decision = Cedarling.on_thread do
+  cedarling.authorize_unsigned(principal, action, resource, context).decision
+end
+```
+
 ## Development
 
 ```sh

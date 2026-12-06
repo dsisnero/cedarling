@@ -46,4 +46,34 @@ module Cedarling
   ) : CedarlingUniffi::Cedarling
     CedarlingUniffi::Cedarling.load_from_json_with_archive_bytes(config, archive_bytes)
   end
+
+  # Runs the block on a dedicated OS thread and returns its result.
+  #
+  # Cedarling's policy engine (`cedar-policy`) guards evaluation with
+  # `stacker::remaining_stack()`. That call misreads Crystal fiber stacks, so
+  # any Cedarling call made from a `spawn`ed fiber fails with a
+  # `recursion limit reached`/`AuthorizationFailed` error. Calls from the main
+  # fiber and from `Thread`s work. Use this helper from fiber-based servers:
+  #
+  # ```
+  # result = Cedarling.on_thread { cedarling.authorize_unsigned(...) }
+  # ```
+  def self.on_thread(&block : -> T) : T forall T
+    channel = Channel(T | Exception).new
+
+    Thread.new do
+      begin
+        channel.send(block.call)
+      rescue error
+        channel.send(error)
+      end
+    end
+
+    case result = channel.receive
+    when Exception
+      raise result
+    else
+      result
+    end
+  end
 end

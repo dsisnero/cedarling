@@ -90,4 +90,17 @@ describe Cedarling do
       Cedarling.load_from_json("{}")
     end
   end
+
+  it "runs Cedarling on a thread for fiber-based servers" do
+    cedarling = Cedarling.load_from_json(cedarling_config)
+    begin
+      decision = Channel(Bool).new
+      spawn do
+        decision.send(Cedarling.on_thread { authorize(cedarling).decision })
+      end
+      decision.receive.should be_true
+    ensure
+      cedarling.close
+    end
+  end
 end

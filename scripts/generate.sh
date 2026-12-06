@@ -17,6 +17,7 @@ if [ ! -f "$rust_dir/Cargo.toml" ]; then
     echo "error: no Cargo.toml at CEDARLING_RUST_DIR=$rust_dir" >&2
     exit 1
 fi
+rust_dir="$(cd "$rust_dir" && pwd)"
 if ! command -v protoc >/dev/null; then
     echo "error: protoc is required to build Cedarling (install protobuf)" >&2
     exit 1
@@ -69,9 +70,15 @@ else
     exit 1
 fi
 
+out_dir="$(pwd)/src/bindings"
 rm -rf src/bindings
 mkdir -p src/bindings
-"${bindgen[@]}" generate "$lib" src/bindings
+# Run from the Rust workspace so `cargo metadata` can resolve crate roots for
+# UDL metadata embedded in the library.
+(
+    cd "$rust_dir"
+    "${bindgen[@]}" generate "$lib" "$out_dir"
+)
 crystal tool format src/bindings >/dev/null
 
 echo "generated src/bindings from $lib"
