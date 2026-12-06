@@ -37,7 +37,7 @@ serves authorization requests with no network round-trip per decision.
 - [Authorization methods](#authorization-methods)
 - [Logs](#logs)
 - [Running Cedarling from Crystal](#running-cedarling-from-crystal)
-- [API map](#api-map)
+- [Interface reference](#interface-reference)
 - [Regenerating the bindings](#regenerating-the-bindings)
 - [Troubleshooting](#troubleshooting)
 - [Vendor documentation](#vendor-documentation)
@@ -522,30 +522,194 @@ cedarling.close
 cedarling.shut_down
 ```
 
-## API map
+## Interface reference
 
-| Crystal | Purpose |
+The complete API generated from Cedarling's UniFFI interface. Vendor docs use
+camelCase (`loadFromJson`, `authorizeUnsigned`); Crystal uses snake_case
+(`load_from_json`, `authorize_unsigned`). All methods are on the `Cedarling`
+class unless marked otherwise.
+
+### Vendor "Exposed Functions" mapping
+
+| Vendor function | Crystal |
 | --- | --- |
-| `Cedarling.load_from_json(config)` | bootstrap from a JSON string |
-| `Cedarling.load_from_file(path)` | bootstrap from a JSON file |
-| `Cedarling.load_from_json_with_archive_bytes(config, bytes)` | bootstrap + `.cjar` bytes |
-| `Cedarling.on_thread { ... }` | run on a thread (fiber-safe) |
-| `Cedarling::EntityData.from_json(json)` | principal/resource entities |
-| `Cedarling::JsonValue.new(json)` | context / data values |
-| `authorize_unsigned(principal?, action, resource, context, options?)` | unsigned authz |
-| `authorize_unsigned_batch(principal?, items, options?)` | unsigned batch |
-| `authorize_multi_issuer(tokens, action, resource, context?, options?)` | JWT authz |
-| `authorize_multi_issuer_batch(tokens, items, options?)` | JWT batch |
-| policy introspection / annotations | not in the current Cedarling UniFFI crate; use `cedarling-cli` or the Rust API |
-| `push_data_ctx`, `get_data_ctx`, `list_data_ctx`, `remove_data_ctx`, `clear_data_ctx` | context data API |
-| `get_stats_ctx` | data store statistics |
-| `drain_metrics` | metrics snapshot |
-| `policy_store_id`, `loaded_trusted_issuer_ids`, `failed_trusted_issuer_ids`, `is_trusted_issuer_loaded_by_*` | store and issuer status |
-| `pop_logs`, `get_log_by_id`, `get_log_ids`, `get_logs_by_*` | logs |
+| `Cedarling::load_from_json` | `Cedarling.load_from_json(config)` |
+| `Cedarling::load_from_file` | `Cedarling.load_from_file(path)` |
+| `Cedarling::load_from_json_with_archive_bytes` | `Cedarling.load_from_json_with_archive_bytes(config, bytes)` |
+| `Cedarling::authorize_unsigned` | `#authorize_unsigned(...)` |
+| `Cedarling::pop_logs` | `#pop_logs` |
+| `Cedarling::get_log_by_id` | `#get_log_by_id(id)` |
+| `Cedarling::get_log_ids` | `#get_log_ids` |
+| `Cedarling::get_logs_by_tag` | `#get_logs_by_tag(tag)` |
+| `Cedarling::get_logs_by_request_id` | `#get_logs_by_request_id(request_id)` |
+| `Cedarling::get_logs_by_request_id_and_tag` | `#get_logs_by_request_id_and_tag(request_id, tag)` |
 
-Every generated type lives in `CedarlingUniffi`; `Cedarling` aliases the common
-ones (`EntityData`, `JsonValue`, `AuthorizeResult`, `BatchItem`,
-`TokenInput`, errors).
+The current crate additionally exposes multi-issuer and batch authorization,
+the context data API, metrics and trusted-issuer status; they are listed below.
+
+### Constructors and lifecycle
+
+| Method | Returns | Raises |
+| --- | --- | --- |
+| `Cedarling.load_from_json(config : String)` | `Cedarling` | `CedarlingError` |
+| `Cedarling.load_from_file(path : String)` | `Cedarling` | `CedarlingError` |
+| `Cedarling.load_from_json_with_archive_bytes(config : String, archive_bytes : Bytes)` | `Cedarling` | `CedarlingError` |
+| `#close : Nil` | — | — |
+| `#closed? : Bool` | `Bool` | — |
+| `#shut_down : Nil` | — | — |
+
+```crystal
+cedarling = Cedarling.load_from_json(config_json)      # JSON string
+cedarling = Cedarling.load_from_file("bootstrap.json") # same, from a file
+bytes = File.read("policy-store.cjar").to_slice
+cedarling = Cedarling.load_from_json_with_archive_bytes(config_json, bytes)
+cedarling.close
+```
+
+`load_from_json_with_archive_bytes` loads a bootstrap JSON string plus the raw
+bytes of a Cedar archive (`.cjar`); the policy-store path/URL fields in the
+config are ignored in favour of the bytes.
+
+### Authorization
+
+| Method | Returns | Raises |
+| --- | --- | --- |
+| `#authorize_unsigned(principal : EntityData?, action : String, resource : EntityData, context : JsonValue, options : AuthorizeOptions? = nil)` | `AuthorizeResult` | `AuthorizeError` |
+| `#authorize_multi_issuer(tokens : Array(TokenInput), action : String, resource : EntityData, context : JsonValue?, options : AuthorizeOptions? = nil)` | `MultiIssuerAuthorizeResult` | `AuthorizeError` |
+| `#authorize_unsigned_batch(principal : EntityData?, items : Array(BatchItem), options : AuthorizeOptions? = nil)` | `BatchAuthorizeUnsignedResponse` | `AuthorizeError` |
+| `#authorize_multi_issuer_batch(tokens : Array(TokenInput), items : Array(BatchItem), options : AuthorizeOptions? = nil)` | `BatchAuthorizeMultiIssuerResponse` | `AuthorizeError` |
+
+```crystal
+# Unsigned: pass an asserted principal (or nil for partial evaluation).
+result = cedarling.authorize_unsigned(
+  principal,
+  %(Jans::Action::"UpdateTestPrincipal"),
+  resource,
+  Cedarling::JsonValue.new("{}"),
+)
+result.decision    # Bool
+result.request_id  # String
+result.response    # Response (decision + diagnostics)
+
+# Multi-issuer: validated JWTs become context.tokens.{issuer}_{type}.
+result = cedarling.authorize_multi_issuer(
+  [Cedarling::TokenInput.new("Jans::Access_token", jwt)],
+  %(Jans::Action::"Read"),
+  resource,
+  nil,
+)
+result.dropped_tokens.each { |token| puts token.reason }
+
+# Batch: one entity/token snapshot, N {resource, action, context} items.
+response = cedarling.authorize_unsigned_batch(principal, items)
+response.batch_id
+response.results.each do |slot|
+  case slot
+  when CedarlingUniffi::BatchItemUnsignedOutcome::Success
+    puts slot.result.decision
+  when CedarlingUniffi::BatchItemUnsignedOutcome::Failed
+    puts slot.error.category
+  end
+end
+```
+
+### Logs
+
+| Method | Returns | Raises |
+| --- | --- | --- |
+| `#pop_logs : Array(String)` | log entries as JSON strings; drains the store | `LogError` |
+| `#get_log_ids : Array(String)` | ids of the current entries | — |
+| `#get_log_by_id(id : String) : String` | one entry as JSON | `LogError` |
+| `#get_logs_by_tag(tag : String) : Array(String)` | entries matching a tag (`log_kind`, level, ...) | `LogError` |
+| `#get_logs_by_request_id(request_id : String) : Array(String)` | entries for one request (or batch id) | `LogError` |
+| `#get_logs_by_request_id_and_tag(request_id : String, tag : String) : Array(String)` | entries for one request and tag | `LogError` |
+
+Logs are only retained with `CEDARLING_LOG_TYPE=memory` and a
+`CEDARLING_LOG_TTL`; `std_out` streams them and `off` discards them.
+
+### Context data API
+
+| Method | Returns | Raises |
+| --- | --- | --- |
+| `#push_data_ctx(key : String, value : JsonValue, ttl_secs : Int64?) : Nil` | — | `DataError` |
+| `#get_data_ctx(key : String) : JsonValue?` | value or `nil` | `DataError` |
+| `#get_data_entry_ctx(key : String) : DataEntry?` | entry metadata and value | `DataError` |
+| `#list_data_ctx : Array(DataEntry)` | all live entries | `DataError` |
+| `#remove_data_ctx(key : String) : Bool` | whether an entry was removed | `DataError` |
+| `#clear_data_ctx : Nil` | remove every entry | `DataError` |
+| `#get_stats_ctx : DataStoreStats` | entry/size/capacity statistics | `DataError` |
+
+Data pushed here is available to policies under `context.data`.
+
+### Metrics and trusted-issuer status
+
+| Method | Returns | Raises |
+| --- | --- | --- |
+| `#drain_metrics : MetricsSnapshot` | per-policy, error and operational counters; resets the interval | `MetricsError` |
+| `#policy_store_id : String?` | current store id (can change after a refresh) | — |
+| `#total_issuers : Int64` | configured trusted issuers | — |
+| `#loaded_trusted_issuer_ids : Array(String)` | issuers loaded successfully | — |
+| `#failed_trusted_issuer_ids : Array(String)` | issuers that failed to load | — |
+| `#loaded_trusted_issuers_count : Int64` | number loaded | — |
+| `#is_trusted_issuer_loaded_by_name(issuer_name : String) : Bool` | status by issuer name | — |
+| `#is_trusted_issuer_loaded_by_iss(iss_claim : String) : Bool` | status by `iss` claim | — |
+
+`drain_metrics` requires `CEDARLING_METRICS_COLLECTION=enabled` and raises
+`MetricsError::NotEnabled` otherwise; `MetricsError::LockTelemetry` means the
+Lock telemetry ticker owns the collector.
+
+### Supporting types
+
+| Type | Constructors / fields |
+| --- | --- |
+| `Cedarling::EntityData` | `from_json(json : String)`, `new(entity_type : String, id : String, payload : Hash(String, JsonValue))`, `close` |
+| `Cedarling::JsonValue` | `new(value : String)` — a JSON document as text |
+| `Cedarling::TokenInput` | `new(mapping : String, payload : String)`; getters `mapping`, `payload` |
+| `Cedarling::BatchItem` | `new(resource : EntityData, action : String, context : JsonValue? = nil)` |
+| `Cedarling::AuthorizeOptions` | `new(trace : TraceContext? = nil)` |
+| `Cedarling::TraceContext` | `new(execution_id, execution_authority, workload_id, workload_instance_id = nil)` |
+| `Cedarling::AuthorizeResult` | `response : Response`, `decision : Bool`, `request_id : String` |
+| `Cedarling::MultiIssuerAuthorizeResult` | `response`, `decision`, `request_id`, `dropped_tokens : Array(DroppedToken)` |
+| `Cedarling::Response` | `decision : Decision`, `diagnostics : Diagnostics` (`reasons`, `errors`) |
+| `Cedarling::DroppedToken` | `mapping`, `index`, `reason : DropReasonInfo` (`variant : DropReason`) |
+| `Cedarling::BatchItemError` | `category`, `item_index`, `message` |
+| `Cedarling::DataEntry` | `key`, `value`, `data_type`, `created_at`, `expires_at`, `access_count` |
+| `Cedarling::DataStoreStats` | `entry_count`, `max_entries`, `max_entry_size`, `total_size_bytes`, `avg_entry_size_bytes`, `capacity_usage_percent`, `memory_alert_threshold`, `memory_alert_triggered`, `metrics_enabled` |
+| `Cedarling::MetricsSnapshot` | `policy_stats`, `error_counters`, `operational_stats`, `interval` |
+
+Batch results are `BatchItemUnsignedOutcome::Success(result)` /
+`::Failed(error)` and the multi-issuer equivalents.
+
+Multi-issuer token drop reasons (`DropReason` variants): `InvalidInput`,
+`JwtValidationFailed`, `DuplicateToken`, `DuplicateMapping`,
+`NoProcessorRegistered`, `CustomProcessingFailed`, `CustomProcessingTimedOut`,
+`EntityBuildFailed`.
+
+### Errors
+
+All errors are Crystal exceptions under `CedarlingUniffi` (aliased as
+`Cedarling::CedarlingError` for the initialization error):
+
+| Error | Variants |
+| --- | --- |
+| `CedarlingError` | `InitializationFailed` (config, policy store, schema, issuer loading, archive) |
+| `AuthorizeError` | `AuthorizationFailed`, `InvalidContext`, `InvalidInput` |
+| `DataError` | `InvalidKey`, `KeyNotFound`, `StorageLimitExceeded`, `TtlExceeded`, `ValueTooLarge`, `SerializationError` |
+| `LogError` | `LoggingFailed` |
+| `MetricsError` | `NotEnabled`, `LockTelemetry` |
+
+```crystal
+begin
+  cedarling = Cedarling.load_from_json(config)
+rescue error : Cedarling::CedarlingError
+  abort "cannot start Cedarling: #{error.message}"
+end
+```
+
+Every generated type also lives under `CedarlingUniffi`
+(`CedarlingUniffi::AuthorizeError`, `CedarlingUniffi::BatchItem`, ...), so you
+can use the generated names directly when `Cedarling`'s aliases do not cover a
+type.
 
 ## Regenerating the bindings
 
