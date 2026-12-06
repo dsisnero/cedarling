@@ -349,6 +349,42 @@ cargo run -p cedarling-cli -- validate --policy-store /path/to/policy-store
 Run it with `--strict` in CI: unknown keys (for example a misspelled
 `required_claims`) are otherwise ignored.
 
+### Token-based (multi-issuer) policies
+
+`authorize_multi_issuer` validates JWTs instead of taking a principal. Each
+accepted token becomes a Cedar entity in the request context under the key
+`{issuer}_{token_type}`, where the issuer is the `trusted-issuers.json` entry's
+name, lowercased, and the type is the last segment of the `TokenInput` mapping,
+lowercased (`Jans::Access_token` -> `jans_access_token`):
+
+```cedar
+@id("allow-read-with-scope")
+permit(
+  principal,
+  action == Jans::Action::"Read",
+  resource is Jans::Document
+)
+when {
+  context has tokens.jans_access_token &&
+  context.tokens.jans_access_token.hasTag("scope") &&
+  context.tokens.jans_access_token.getTag("scope").contains("read:documents")
+};
+```
+
+Tokens are optional: invalid or duplicate tokens are dropped (see
+`result.dropped_tokens`), so a policy that depends on a token should fail closed:
+
+```cedar
+forbid(principal, action, resource) unless { context has tokens.jans_access_token };
+```
+
+The schema must declare the token entity types and the action's
+`context.tokens` record; the exact shape is in the vendor
+[multi-issuer schema requirements](https://docs.jans.io/head/cedarling/reference/cedarling-policy-store/#2-new-directory-based-format)
+and [trusted-issuers.json](https://docs.jans.io/head/cedarling/reference/cedarling-policy-store/#trusted-issuersjson)
+reference. Accepted token types are configured in `trusted-issuers.json`, not in
+the bootstrap config.
+
 ## Bootstrap configuration
 
 Cedarling is configured with a JSON object passed to `Cedarling.load_from_json`
