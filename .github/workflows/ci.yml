@@ -19,6 +19,9 @@ jobs:
       - name: Format
         run: crystal tool format --check src spec
 
+      - name: API docs are complete
+        run: scripts/check-api-docs.sh
+
       - name: Type-check
         run: crystal build --no-codegen src/cedarling.cr
 
