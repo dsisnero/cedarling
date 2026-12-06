@@ -1,0 +1,20 @@
+namespace Jans {
+  // The principal the application has already authenticated.
+  entity TestPrincipal = {
+    sub: String,
+    is_ok: Bool
+  };
+
+  // A ticket the principal wants to update.
+  entity Issue = {
+    sub: String,
+    app_id: String,
+    name: String,
+    permission: String
+  };
+
+  action "UpdateTestPrincipal" appliesTo {
+    principal: [TestPrincipal],
+    resource: [Issue]
+  };
+}

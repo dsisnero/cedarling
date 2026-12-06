@@ -64,3 +64,8 @@ jobs:
         env:
           CEDARLING_LIB_DIR: ${{ runner.temp }}/jans/jans-cedarling/target/release
         run: scripts/spec.sh
+
+      - name: Run the basic example
+        env:
+          CEDARLING_LIB_DIR: ${{ runner.temp }}/jans/jans-cedarling/target/release
+        run: scripts/example.sh
